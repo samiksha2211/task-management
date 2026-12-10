@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import type { Response } from "express";
 import { z } from "zod";
 import { publicUser } from "./auth";
+import { generateTemporaryPassword, temporaryPasswordData } from "../lib/passwords";
 import { param } from "../lib/http";
 import { broadcast } from "../lib/sse";
 import { validate } from "../lib/validate";
@@ -75,17 +76,29 @@ function hasNoBoLogin(designation: string): boolean {
 
 type LoginAccount = {
   id: string;
+  name: string;
   email: string;
   designation: string;
+  department: string | null;
   mobileNumber: string | null;
+  isActive: boolean;
+  mustChangePassword: boolean;
+  lastLoginAt: Date | null;
+  resetRequestedAt: Date | null;
   _count: { tasks: number; additionalTaskAssignments: number };
 };
 
 const accountSelect = {
   id: true,
+  name: true,
   email: true,
   designation: true,
+  department: true,
   mobileNumber: true,
+  isActive: true,
+  mustChangePassword: true,
+  lastLoginAt: true,
+  resetRequestedAt: true,
   _count: { select: { tasks: true, additionalTaskAssignments: true } },
 } as const;
 
@@ -98,15 +111,33 @@ function primaryAccount<T extends LoginAccount>(accounts: T[]): T {
   )[0];
 }
 
+/**
+ * NOT_SET_UP: no login yet. AWAITING_FIRST_LOGIN: a temporary password was
+ * issued and not yet changed. ACTIVE / DEACTIVATED otherwise.
+ */
+function accountStatus(account: LoginAccount, ready: boolean) {
+  if (!ready) return "NOT_SET_UP" as const;
+  if (!account.isActive) return "DEACTIVATED" as const;
+  if (account.mustChangePassword) return "AWAITING_FIRST_LOGIN" as const;
+  return "ACTIVE" as const;
+}
+
 function loginRow(accounts: LoginAccount[]) {
   const primary = primaryAccount(accounts);
   const ready = !PLACEHOLDER_EMAIL.test(primary.email);
   return {
+    id: primary.id,
     designation: primary.designation,
+    name: primary.name && primary.name !== primary.designation ? primary.name : null,
+    department: primary.department,
     email: ready ? primary.email : null,
     /** An e-mail on another account for this designation, offered when setting up. */
     suggestedEmail: accounts.find((a) => !PLACEHOLDER_EMAIL.test(a.email))?.email ?? null,
     ready: ready && accounts.length === 1,
+    isActive: primary.isActive,
+    status: accountStatus(primary, ready),
+    lastLoginAt: primary.lastLoginAt?.toISOString() ?? null,
+    resetRequestedAt: ready ? (primary.resetRequestedAt?.toISOString() ?? null) : null,
     tasks: accounts.reduce((sum, a) => sum + workOf(a), 0),
   };
 }
@@ -125,7 +156,12 @@ export async function listLogins(_req: AuthRequest, res: Response): Promise<void
 const setLoginSchema = z.object({
   designation: z.string().trim().min(1).max(100),
   email: z.string().trim().email().optional(),
+  // A password typed by the DRM office. It is temporary like a generated one.
   password: z.string().min(6, "Password must be at least 6 characters").optional(),
+  /** Let the server make a random temporary password and return it once. */
+  generatePassword: z.boolean().optional(),
+  name: z.string().trim().max(100).optional().nullable(),
+  department: z.string().trim().max(100).optional().nullable(),
 });
 
 /** Move everything from a duplicate account to the designation's main account, then remove it. */
@@ -146,8 +182,10 @@ async function mergeAccount(tx: Prisma.TransactionClient, fromId: string, toId: 
 }
 
 /**
- * Give a designation its login: the e-mail and password are set on the account
- * that already holds its tasks and updates, so the BO sees them straight away.
+ * Create or change a designation's login: the e-mail and password are set on
+ * the account that already holds its tasks and updates, so the officer sees
+ * them straight away. Any password set here is temporary: the officer must
+ * change it at the next sign-in. A generated one is returned once.
  */
 export async function setLogin(req: AuthRequest, res: Response): Promise<void> {
   const body = validate(setLoginSchema, req.body);
@@ -162,7 +200,8 @@ export async function setLogin(req: AuthRequest, res: Response): Promise<void> {
     res.status(400).json({ error: "Please enter the officer's real e-mail address." });
     return;
   }
-  if (!email && !body.password) {
+  const details = body.name !== undefined || body.department !== undefined;
+  if (!email && !body.password && !body.generatePassword && !details) {
     res.status(400).json({ error: "Enter an e-mail address or a new password." });
     return;
   }
@@ -174,7 +213,7 @@ export async function setLogin(req: AuthRequest, res: Response): Promise<void> {
   const primary = accounts.length ? primaryAccount(accounts) : null;
   const settingUp = !primary || PLACEHOLDER_EMAIL.test(primary.email);
 
-  if (settingUp && (!email || !body.password)) {
+  if (settingUp && (!email || (!body.password && !body.generatePassword))) {
     res.status(400).json({ error: "A new login needs both an e-mail address and a starting password." });
     return;
   }
@@ -185,12 +224,18 @@ export async function setLogin(req: AuthRequest, res: Response): Promise<void> {
     return;
   }
 
-  const password = body.password ? await bcrypt.hash(body.password, 10) : undefined;
+  const temporaryPassword = body.generatePassword ? generateTemporaryPassword() : undefined;
+  const newPassword = body.password ?? temporaryPassword;
+  const passwordData = newPassword ? await temporaryPasswordData(newPassword) : {};
+  const name = body.name === undefined ? undefined : body.name?.trim() || designation;
+  const department = body.department === undefined ? undefined : body.department?.trim() || null;
 
   await prisma.$transaction(async (tx) => {
     if (!primary) {
+      const { sessionVersion: _new, ...createData } = passwordData as Awaited<ReturnType<typeof temporaryPasswordData>>;
+      void _new;
       await tx.user.create({
-        data: { name: designation, email: email!, password: password!, designation, role: "OFFICER" },
+        data: { name: name ?? designation, email: email!, designation, role: "OFFICER", department: department ?? null, ...createData },
       });
       return;
     }
@@ -200,7 +245,9 @@ export async function setLogin(req: AuthRequest, res: Response): Promise<void> {
       where: { id: primary.id },
       data: {
         ...(email && { email }),
-        ...(password && { password, resetToken: null, resetTokenExpires: null }),
+        ...passwordData,
+        ...(name !== undefined && { name }),
+        ...(department !== undefined && { department }),
         mobileNumber: primary.mobileNumber ?? duplicates.find((d) => d.mobileNumber)?.mobileNumber ?? null,
       },
     });
@@ -210,8 +257,52 @@ export async function setLogin(req: AuthRequest, res: Response): Promise<void> {
     where: { role: "OFFICER", designation: { equals: designation, mode: "insensitive" } },
     select: accountSelect,
   });
-  res.json({ login: loginRow(updated) });
+  res.json({ login: loginRow(updated), ...(temporaryPassword && { temporaryPassword }) });
   broadcast("user:updated", {});
+}
+
+/** An officer login (role OFFICER with a real e-mail), or a 404 / 400 response. */
+async function officerLoginOr404(id: string, res: Response) {
+  const user = await prisma.user.findUnique({ where: { id }, select: { ...accountSelect, role: true } });
+  if (!user || user.role !== "OFFICER" || hasNoBoLogin(user.designation.trim())) {
+    res.status(404).json({ error: "Officer account not found" });
+    return null;
+  }
+  if (PLACEHOLDER_EMAIL.test(user.email)) {
+    res.status(400).json({ error: "This designation has no login yet. Set it up first." });
+    return null;
+  }
+  return user;
+}
+
+/** DRM office: issue a new temporary password (shown once); old sessions end. */
+export async function resetLoginPassword(req: AuthRequest, res: Response): Promise<void> {
+  const user = await officerLoginOr404(param(req, "id"), res);
+  if (!user) return;
+
+  const temporaryPassword = generateTemporaryPassword();
+  const updated = await prisma.user.update({
+    where: { id: user.id },
+    data: await temporaryPasswordData(temporaryPassword),
+    select: accountSelect,
+  });
+  res.json({ login: loginRow([updated]), temporaryPassword });
+  broadcast("user:updated", { id: user.id });
+}
+
+/** DRM office: activate or deactivate an officer login. Deactivating ends its sessions. */
+export async function setLoginStatus(req: AuthRequest, res: Response): Promise<void> {
+  const body = validate(z.object({ isActive: z.boolean() }), req.body);
+  const user = await officerLoginOr404(param(req, "id"), res);
+  if (!user) return;
+
+  const updated = await prisma.user.update({
+    where: { id: user.id },
+    data: { isActive: body.isActive, ...(!body.isActive && { resetRequestedAt: null }) },
+    select: accountSelect,
+  });
+  res.json({ login: loginRow([updated]) });
+  broadcast("user:updated", { id: user.id });
 }
 
 export async function getUser(req: AuthRequest, res: Response): Promise<void> {
@@ -299,9 +390,15 @@ export async function updateUser(req: AuthRequest, res: Response): Promise<void>
 
   if (body.email) {
     data.email = body.email.toLowerCase().trim();
+    const holder = await prisma.user.findUnique({ where: { email: data.email } });
+    if (holder && holder.id !== id) {
+      res.status(409).json({ error: `This e-mail address is already used by ${holder.designation}.` });
+      return;
+    }
   }
   if (body.password) {
-    data.password = await bcrypt.hash(body.password, 10);
+    // A password set by the DRM office is temporary.
+    Object.assign(data, await temporaryPasswordData(body.password));
   }
 
   const user = await prisma.user.update({ where: { id }, data });

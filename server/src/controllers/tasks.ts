@@ -5,7 +5,7 @@ import type { Response } from "express";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { param, queryString } from "../lib/http";
-import { serializeTask, taskInclude, todayUTCStart } from "../lib/serialize";
+import { serializeTaskFor, taskInclude, todayUTCStart } from "../lib/serialize";
 import { storeFile, deleteStoredFile, isStoredFileUrl, type StoredFile } from "../lib/storage";
 import {
   AttachmentError,
@@ -31,6 +31,7 @@ import { CYCLE_INPUTS, parseCycleInput, type CycleInput } from "../services/sche
 import { DRM_REMARK_LIMIT, withinWordLimit, wordLimitMessage } from "../lib/wordLimit";
 import { fromISODateOrNull, isISODate, isMonday } from "../services/scheduling/dates";
 import { syncUpcomingMeetings, TX_OPTIONS } from "../services/scheduling/repository";
+import { canWorkOnTask, taskOfficersInclude, visibleTaskWhere } from "../services/taskAccess";
 
 const statusInput = z.enum(["Pending", "Running", "Completed", "pending", "running", "completed"]);
 
@@ -197,47 +198,11 @@ interface ListQuery {
   dateTo?: string;
 }
 
-/** View access is for everyone; a BO changes a task only if assigned to it. */
-function isAssigned(
-  user: { id: string },
-  task: { officerId: string; additionalAssignees: { officerId: string }[] }
-): boolean {
-  return task.officerId === user.id || task.additionalAssignees.some((a) => a.officerId === user.id);
-}
+/** Once the DRM marks a task Completed, BOs can no longer change their entries on it. */
+export const CLOSED_MESSAGE = "This task has been marked Completed by the DRM Cell, so responses can no longer be changed.";
 
-// Designations that stand for a group of BOs, and who belongs to each.
-const BO_GROUPS: [RegExp, RegExp][] = [
-  [/^all (concerned )?bos$/i, /./],
-  [/^all sr\.?\s*dens$/i, /^sr\.?\s*den\b/i],
-  [/^all sr\.?\s*dstes$/i, /^sr\.?\s*dste\b/i],
-];
-
-/** What canWorkOnTask needs to know about a task's officers. */
-const taskOfficersInclude = {
-  officer: { select: { designation: true } },
-  additionalAssignees: { include: { officer: { select: { designation: true } } } },
-};
-
-function inAssignedGroup(
-  designation: string,
-  task: { officer: { designation: string }; additionalAssignees: { officer: { designation: string } }[] }
-): boolean {
-  const assigned = [task.officer.designation, ...task.additionalAssignees.map((a) => a.officer.designation)];
-  return assigned.some((group) =>
-    BO_GROUPS.some(([name, member]) => name.test(group.trim()) && member.test(designation.trim()))
-  );
-}
-
-/** DRM always; a BO on tasks assigned to them or to a group they belong to. */
-function canWorkOnTask(
-  user: { id: string; role: string; designation: string },
-  task: {
-    officerId: string;
-    officer: { designation: string };
-    additionalAssignees: { officerId: string; officer: { designation: string } }[];
-  }
-): boolean {
-  return user.role === "ADMIN" || isAssigned(user, task) || inAssignedGroup(user.designation, task);
+export function closedForOfficer(user: { role: string }, task: { status: TaskStatus }): boolean {
+  return user.role !== "ADMIN" && task.status === "COMPLETED";
 }
 
 // Only what the client needs; never the officer's password or reset token.
@@ -306,7 +271,10 @@ export async function listTasks(req: AuthRequest, res: Response): Promise<void> 
     limit: queryString(req.query.limit),
   });
 
-  const where: Prisma.TaskWhereInput = { ...activeWhere, ...buildListWhere(q) };
+  // A BO's list holds only the tasks assigned to them (or to their group).
+  const where: Prisma.TaskWhereInput = {
+    AND: [activeWhere, buildListWhere(q), await visibleTaskWhere(req.user!)],
+  };
 
   const page = q.page;
   const limit = q.limit;
@@ -324,7 +292,7 @@ export async function listTasks(req: AuthRequest, res: Response): Promise<void> 
   ]);
 
   res.json({
-    tasks: tasks.map(serializeTask),
+    tasks: tasks.map((x) => serializeTaskFor(x, req.user!)),
     total,
     page,
     limit,
@@ -408,11 +376,12 @@ export async function getTask(req: AuthRequest, res: Response): Promise<void> {
     where: { id: param(req, "id"), deletedAt: null },
     include: taskInclude,
   });
-  if (!task) {
+  // A task not assigned to this BO answers exactly like a missing one.
+  if (!task || !canWorkOnTask(req.user!, task)) {
     res.status(404).json({ error: "Task not found" });
     return;
   }
-  res.json({ task: serializeTask(task) });
+  res.json({ task: serializeTaskFor(task, req.user!) });
 }
 
 export async function createTask(req: AuthRequest, res: Response): Promise<void> {
@@ -429,7 +398,7 @@ export async function createTask(req: AuthRequest, res: Response): Promise<void>
       include: taskInclude,
     });
     if (existing) {
-      res.status(200).json({ task: serializeTask(existing), deduplicated: true });
+      res.status(200).json({ task: serializeTaskFor(existing, req.user!), deduplicated: true });
       return;
     }
   }
@@ -483,7 +452,7 @@ try {
 
     if (existing) {
       res.status(200).json({
-        task: serializeTask(existing),
+        task: serializeTaskFor(existing, req.user!),
         deduplicated: true,
       });
       return;
@@ -540,7 +509,7 @@ if (task.officer.mobileNumber) {
   }
 }
 
-  res.status(201).json({ task: serializeTask(task) });
+  res.status(201).json({ task: serializeTaskFor(task, req.user!) });
   broadcast("task:created", { id: task.id });
 }
 
@@ -616,7 +585,7 @@ export async function updateTask(req: AuthRequest, res: Response): Promise<void>
     task = await applyScheduleFields(task.id, body, req.user?.id ?? null);
   }
 
-  res.json({ task: serializeTask(task) });
+  res.json({ task: serializeTaskFor(task, req.user!) });
   broadcast("task:updated", { id: task.id });
 }
 export async function createOfficerUpdate(
@@ -666,6 +635,10 @@ export async function createOfficerUpdate(
     });
     return;
   }
+  if (closedForOfficer(req.user, task)) {
+    res.status(409).json({ error: CLOSED_MESSAGE });
+    return;
+  }
 
   const userId = req.user.id;
   const update = await prisma.$transaction(async (tx) => {
@@ -692,7 +665,7 @@ export async function createOfficerUpdate(
 
   res.status(201).json({
     update,
-    task: updatedTask ? serializeTask(updatedTask) : null,
+    task: updatedTask ? serializeTaskFor(updatedTask, req.user!) : null,
   });
 
   broadcast("task:updated", { id: taskId });
@@ -733,6 +706,10 @@ export async function updateOfficerUpdate(
     res.status(403).json({
       error: "You can only edit your own update on a task assigned to you.",
     });
+    return;
+  }
+  if (closedForOfficer(req.user, existingUpdate.task)) {
+    res.status(409).json({ error: CLOSED_MESSAGE });
     return;
   }
 
@@ -776,7 +753,7 @@ export async function updateOfficerUpdate(
   res.json({
     update,
     task: updatedTask
-      ? serializeTask(updatedTask)
+      ? serializeTaskFor(updatedTask, req.user!)
       : null,
   });
 
@@ -826,7 +803,7 @@ export async function deleteOfficerUpdate(
   res.json({
     success: true,
     task: updatedTask
-      ? serializeTask(updatedTask)
+      ? serializeTaskFor(updatedTask, req.user!)
       : null,
   });
 
@@ -837,15 +814,9 @@ export async function updateTaskStatus(req: AuthRequest, res: Response): Promise
 
   const existing = await prisma.task.findFirst({
     where: { id: param(req, "id"), deletedAt: null },
-    include: { additionalAssignees: true },
   });
   if (!existing) {
     res.status(404).json({ error: "Task not found" });
-    return;
-  }
-  // Group members respond individually; one of them must not close the task for all.
-  if (req.user!.role !== "ADMIN" && !isAssigned(req.user!, existing)) {
-    res.status(403).json({ error: "You are not assigned to this task." });
     return;
   }
 
@@ -855,7 +826,7 @@ export async function updateTaskStatus(req: AuthRequest, res: Response): Promise
     include: taskInclude,
   });
 
-  res.json({ task: serializeTask(task) });
+  res.json({ task: serializeTaskFor(task, req.user!) });
   broadcast("task:updated", { id: task.id });
 }
 
@@ -877,14 +848,14 @@ export async function softDelete(req: AuthRequest, res: Response): Promise<void>
   broadcast("task:deleted", { id: param(req, "id") });
 }
 
-export async function recycleBin(_req: AuthRequest, res: Response): Promise<void> {
+export async function recycleBin(req: AuthRequest, res: Response): Promise<void> {
   const tasks = await prisma.task.findMany({
     where: { deletedAt: { not: null } },
     include: taskInclude,
     orderBy: { deletedAt: "desc" },
   });
 
-  res.json({ tasks: tasks.map(serializeTask) });
+  res.json({ tasks: tasks.map((x) => serializeTaskFor(x, req.user!)) });
 }
 
 export async function restore(req: AuthRequest, res: Response): Promise<void> {
@@ -902,7 +873,7 @@ export async function restore(req: AuthRequest, res: Response): Promise<void> {
     include: taskInclude,
   });
 
-  res.json({ task: serializeTask(task) });
+  res.json({ task: serializeTaskFor(task, req.user!) });
   broadcast("task:restored", { id: task.id });
 }
 
@@ -966,6 +937,7 @@ export async function addAttachments(req: AuthRequest, res: Response): Promise<v
     if (!canManageBo(req.user!, update) || !canWorkOnTask(req.user!, task)) {
       throw new AttachmentError("You can only add attachments to your own BO entry.", 403);
     }
+    if (closedForOfficer(req.user!, task)) throw new AttachmentError(CLOSED_MESSAGE, 409);
   } else if (!canManageDrm(req.user!)) {
     throw new AttachmentError("Only the DRM office can add DRM attachments.", 403);
   }
@@ -981,7 +953,7 @@ export async function addAttachments(req: AuthRequest, res: Response): Promise<v
       links,
     });
     const updated = await prisma.task.findUniqueOrThrow({ where: { id: taskId }, include: taskInclude });
-    res.status(201).json({ task: serializeTask(updated), ...result });
+    res.status(201).json({ task: serializeTaskFor(updated, req.user!), ...result });
     broadcast("task:updated", { id: taskId });
   } catch (error) {
     // Do not leave uploaded files behind if saving the records failed.
@@ -1003,11 +975,14 @@ export async function removeAttachment(req: AuthRequest, res: Response): Promise
     ? canManageBo(req.user!, attachment.officerUpdate) && canWorkOnTask(req.user!, attachment.task)
     : canManageDrm(req.user!);
   if (!allowed) throw new AttachmentError("You cannot remove this attachment.", 403);
+  if (attachment.officerUpdate && closedForOfficer(req.user!, attachment.task)) {
+    throw new AttachmentError(CLOSED_MESSAGE, 409);
+  }
 
   await prisma.taskAttachment.delete({ where: { id: attachment.id } });
   await cleanUpFiles([attachment]);
 
   const updated = await prisma.task.findUniqueOrThrow({ where: { id: taskId }, include: taskInclude });
-  res.json({ task: serializeTask(updated) });
+  res.json({ task: serializeTaskFor(updated, req.user!) });
   broadcast("task:updated", { id: taskId });
 }

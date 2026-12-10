@@ -3,9 +3,10 @@ import * as auth from "../controllers/auth";
 import * as dashboard from "../controllers/dashboard";
 import * as events from "../controllers/events";
 import * as meetings from "../controllers/meetings";
+import * as portal from "../controllers/portal";
 import * as tasks from "../controllers/tasks";
 import * as users from "../controllers/users";
-import { requireAdmin, requireAuth } from "../middleware/auth";
+import { requireAdmin, requireAuth, requireOfficer } from "../middleware/auth";
 import { storeFile, upload } from "../lib/storage";
 import { runTaskReminders } from "../jobs/taskReminder";
 
@@ -55,6 +56,8 @@ router.post("/auth/reset-password", auth.resetPassword);
 router.get("/users/designations", requireAuth, users.listDesignations);
 router.get("/users/logins", requireAuth, requireAdmin, users.listLogins);
 router.put("/users/logins", requireAuth, requireAdmin, users.setLogin);
+router.post("/users/logins/:id/reset-password", requireAuth, requireAdmin, users.resetLoginPassword);
+router.patch("/users/logins/:id/status", requireAuth, requireAdmin, users.setLoginStatus);
 router.get("/users", requireAuth, requireAdmin, users.listUsers);
 router.post("/users", requireAuth, requireAdmin, users.createUser);
 router.post(
@@ -69,7 +72,8 @@ router.delete("/users/:id", requireAuth, requireAdmin, users.deleteUser);
 
 router.get("/tasks/recycle-bin", requireAuth, requireAdmin, tasks.recycleBin);
 router.get("/tasks", requireAuth, tasks.listTasks);
-router.get("/tasks/export", requireAuth, tasks.exportTasks);
+// Exports hold every BO's entries, so they are for the DRM office only.
+router.get("/tasks/export", requireAuth, requireAdmin, tasks.exportTasks);
 router.post(
   "/tasks/upload",
   requireAuth,
@@ -108,10 +112,16 @@ router.post("/tasks/:id/attachments", requireAuth, upload.array("files", 10), ta
 router.delete("/tasks/:id/attachments/:attachmentId", requireAuth, tasks.removeAttachment);
 router.get("/tasks/:id", requireAuth, tasks.getTask);
 router.put("/tasks/:id", requireAuth, requireAdmin, tasks.updateTask);
-router.patch("/tasks/:id/status", requireAuth, tasks.updateTaskStatus);
+// Task details, including its status, are changed by the DRM office only.
+router.patch("/tasks/:id/status", requireAuth, requireAdmin, tasks.updateTaskStatus);
 router.delete("/tasks/:id/hard", requireAuth, requireAdmin, tasks.hardDelete);
 router.delete("/tasks/:id", requireAuth, requireAdmin, tasks.softDelete);
 router.post("/tasks/:id/restore", requireAuth, requireAdmin, tasks.restore);
+
+// Other Officers' Portal: a BO's own assigned tasks and own response.
+router.get("/portal/tasks", requireAuth, requireOfficer, portal.listMyTasks);
+router.get("/portal/tasks/:id", requireAuth, requireOfficer, portal.getMyTask);
+router.put("/portal/tasks/:id/response", requireAuth, requireOfficer, portal.saveMyResponse);
 
 // Monday meeting: cycle registers, agenda and scheduling (admin only).
 router.get("/meetings/register", requireAuth, requireAdmin, meetings.getRegister);
@@ -127,10 +137,11 @@ router.post("/schedule/tasks/:id/reschedule", requireAuth, requireAdmin, meeting
 router.post("/schedule/tasks/:id/important", requireAuth, requireAdmin, meetings.setImportant);
 router.get("/schedule/tasks/:id/history", requireAuth, requireAdmin, meetings.taskHistory);
 
-router.get("/dashboard/stats", requireAuth, dashboard.stats);
-router.get("/dashboard/task-status", requireAuth, dashboard.taskStatus);
-router.get("/dashboard/weekly", requireAuth, dashboard.weekly);
-router.get("/dashboard/notifications", requireAuth, dashboard.notifications);
+// The DRM Cell dashboard covers every task: not for BOs.
+router.get("/dashboard/stats", requireAuth, requireAdmin, dashboard.stats);
+router.get("/dashboard/task-status", requireAuth, requireAdmin, dashboard.taskStatus);
+router.get("/dashboard/weekly", requireAuth, requireAdmin, dashboard.weekly);
+router.get("/dashboard/notifications", requireAuth, requireAdmin, dashboard.notifications);
 
 router.get("/events", requireAuth, events.streamEvents);
 

@@ -1,8 +1,8 @@
 import bcrypt from "bcryptjs";
-import { randomBytes } from "crypto";
 import type { Response } from "express";
 import { z } from "zod";
 import { signToken } from "../lib/jwt";
+import { hashPassword, newPasswordSchema } from "../lib/passwords";
 import { broadcast } from "../lib/sse";
 import { validate } from "../lib/validate";
 import type { AuthRequest, AuthUser } from "../middleware/auth";
@@ -19,12 +19,12 @@ const emailSchema = z.object({
 
 const changePasswordSchema = z.object({
   currentPassword: z.string().min(1),
-  newPassword: z.string().min(6),
+  newPassword: newPasswordSchema,
 });
 
 const resetPasswordSchema = z.object({
   token: z.string().min(1),
-  newPassword: z.string().min(6),
+  newPassword: newPasswordSchema,
 });
 
 const updateMeSchema = z.object({
@@ -41,6 +41,7 @@ export function publicUser(user: {
   avatar: string | null;
   department?: string | null;
   isActive?: boolean;
+  mustChangePassword?: boolean;
 }) {
   return {
     id: user.id,
@@ -51,6 +52,7 @@ export function publicUser(user: {
     avatar: user.avatar,
     department: user.department ?? null,
     isActive: user.isActive ?? true,
+    mustChangePassword: user.mustChangePassword ?? false,
   };
 }
 
@@ -59,18 +61,22 @@ export async function login(req: AuthRequest, res: Response): Promise<void> {
   const email = body.email.toLowerCase().trim();
 
   const user = await prisma.user.findUnique({ where: { email } });
-  if (!user) {
+  // Same message for an unknown e-mail and a wrong password.
+  const ok = user ? await bcrypt.compare(body.password, user.password) : false;
+  if (!user || !ok) {
     res.status(401).json({ error: "Invalid email or password" });
     return;
   }
-
-  const ok = await bcrypt.compare(body.password, user.password);
-  if (!ok) {
-    res.status(401).json({ error: "Invalid email or password" });
+  if (!user.isActive) {
+    res.status(403).json({
+      error: "This account has been deactivated. Please contact the DRM office.",
+      code: "ACCOUNT_INACTIVE",
+    });
     return;
   }
 
-  const token = signToken({ userId: user.id, role: user.role });
+  await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+  const token = signToken({ userId: user.id, role: user.role, v: user.sessionVersion });
   res.json({ token, user: publicUser(user) });
 }
 
@@ -114,16 +120,38 @@ export async function changePassword(
     res.status(400).json({ error: "Current password is incorrect" });
     return;
   }
+  if (await bcrypt.compare(body.newPassword, dbUser.password)) {
+    res.status(400).json({ error: "The new password must be different from the current one" });
+    return;
+  }
 
-  const hashed = await bcrypt.hash(body.newPassword, 10);
-  await prisma.user.update({
+  const updated = await prisma.user.update({
     where: { id: user.id },
-    data: { password: hashed },
+    data: {
+      password: await hashPassword(body.newPassword),
+      mustChangePassword: false,
+      // Signs out every other session; this one gets a new token below.
+      passwordChangedAt: new Date(),
+      sessionVersion: { increment: 1 },
+      resetToken: null,
+      resetTokenExpires: null,
+      resetRequestedAt: null,
+    },
   });
 
-  res.json({ message: "Password updated successfully" });
+  res.json({
+    message: "Password updated successfully",
+    token: signToken({ userId: updated.id, role: updated.role, v: updated.sessionVersion }),
+    user: publicUser(updated),
+  });
 }
 
+/**
+ * "Forgot password" on the sign-in page. There is no e-mail service, so the
+ * request is passed to the DRM office, which issues a temporary password.
+ * Nothing is returned that would let the requester reset the password
+ * themselves, and the answer is the same whether or not the e-mail exists.
+ */
 export async function forgotPassword(
   req: AuthRequest,
   res: Response
@@ -132,23 +160,14 @@ export async function forgotPassword(
   const email = body.email.toLowerCase().trim();
 
   const user = await prisma.user.findUnique({ where: { email } });
-  if (!user) {
-    res.status(404).json({ error: "No account found with that email" });
-    return;
+  if (user && user.isActive) {
+    await prisma.user.update({ where: { id: user.id }, data: { resetRequestedAt: new Date() } });
+    broadcast("user:updated", { id: user.id });
   }
 
-  const token = randomBytes(32).toString("hex");
-  const expires = new Date(Date.now() + 60 * 60 * 1000);
-
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { resetToken: token, resetTokenExpires: expires },
-  });
-
   res.json({
-    message: "Reset link generated",
-    resetToken: token,
-    resetLink: `/reset-password?token=${token}`,
+    message:
+      "If this e-mail belongs to an active account, the DRM office has been notified and will give you a temporary password.",
   });
 }
 
@@ -166,10 +185,17 @@ export async function resetPassword(
     return;
   }
 
-  const hashed = await bcrypt.hash(body.newPassword, 10);
   await prisma.user.update({
     where: { id: user.id },
-    data: { password: hashed, resetToken: null, resetTokenExpires: null },
+    data: {
+      password: await hashPassword(body.newPassword),
+      mustChangePassword: false,
+      passwordChangedAt: new Date(),
+      sessionVersion: { increment: 1 },
+      resetToken: null,
+      resetTokenExpires: null,
+      resetRequestedAt: null,
+    },
   });
 
   res.json({ message: "Password reset successfully. You can now sign in." });

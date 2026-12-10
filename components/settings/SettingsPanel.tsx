@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   changePassword,
+  passwordProblem,
   getStoredUser,
   updateCurrentUser,
   type ApiUser,
@@ -105,8 +106,9 @@ export default function SettingsPanel() {
     setPasswordMessage(null);
     setPasswordError(null);
 
-    if (newPassword.length < 6) {
-      setPasswordError("New password must be at least 6 characters");
+    const problem = passwordProblem(newPassword);
+    if (problem) {
+      setPasswordError(problem);
       return;
     }
     if (newPassword !== confirmPassword) {

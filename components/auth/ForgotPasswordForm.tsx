@@ -9,14 +9,12 @@ export default function ForgotPasswordForm() {
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [resetLink, setResetLink] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
     setMessage(null);
-    setResetLink(null);
 
     if (!email.trim()) {
       setError("Please enter your email address");
@@ -26,8 +24,7 @@ export default function ForgotPasswordForm() {
     setLoading(true);
     try {
       const data = await forgotPassword(email);
-      setMessage("A password reset link has been generated for your account.");
-      setResetLink(data.resetLink);
+      setMessage(data.message);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Request failed");
     } finally {
@@ -51,7 +48,7 @@ export default function ForgotPasswordForm() {
       <div className="login-card">
         <h1>Forgot Password</h1>
         <p className="subtitle">
-          Enter your email to generate a password reset link.
+          Enter your official e-mail. The DRM office will be notified and will give you a temporary password.
         </p>
 
         <form onSubmit={handleSubmit}>
@@ -66,14 +63,8 @@ export default function ForgotPasswordForm() {
           {error && <p className="auth-msg auth-error">{error}</p>}
           {message && <p className="auth-msg auth-success">{message}</p>}
 
-          {resetLink && (
-            <p className="auth-msg auth-link">
-              Reset link: <a href={resetLink}>{resetLink}</a>
-            </p>
-          )}
-
           <button type="submit" disabled={loading}>
-            {loading ? "Generating..." : "Generate Reset Link"}
+            {loading ? "Sending..." : "Request Password Reset"}
           </button>
         </form>
 

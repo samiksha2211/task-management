@@ -6,6 +6,8 @@ const EXPIRES_IN = "7d";
 export interface JwtPayload {
   userId: string;
   role: "ADMIN" | "OFFICER";
+  /** The user's sessionVersion when signed; tokens from before it was raised are refused. */
+  v?: number;
 }
 
 export function signToken(payload: JwtPayload): string {
