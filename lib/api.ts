@@ -102,7 +102,16 @@ export type ApiUser = {
   taskCount?: number;
   department?: string | null;
   isActive?: boolean;
+  /** Signed in with a temporary password that must be changed first. */
+  mustChangePassword?: boolean;
 };
+
+/** Where a signed-in user starts: the DRM dashboard, or the officers' portal. */
+export function homePath(user: Pick<ApiUser, "role" | "mustChangePassword"> | null): string {
+  if (!user) return "/";
+  if (user.role === "ADMIN") return user.mustChangePassword ? "/settings" : "/dashboard";
+  return user.mustChangePassword ? "/portal/profile?first=1" : "/portal";
+}
 
 export type ApiStats = {
   total: number;
@@ -252,9 +261,11 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
 
   if (!res.ok) {
     let message = `Request failed (${res.status})`;
+    let code: string | undefined;
     try {
       const body = await res.json();
       if (body?.error) message = body.error;
+      if (typeof body?.code === "string") code = body.code;
     } catch {
       // keep default message
     }
@@ -276,12 +287,17 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
               window.location.href = window.location.origin;
             }
           }
-          const OFFLINE_ACCESS_KEY = "railwork_offline_access";
         } catch {
           // Verification request itself failed (network/proxy glitch):
           // keep the session intact rather than force a logout.
         }
       }
+    }
+    if (res.status === 403 && code === "PASSWORD_CHANGE_REQUIRED" && typeof window !== "undefined") {
+      const stored = getStoredUser();
+      if (stored && !stored.mustChangePassword) setUser({ ...stored, mustChangePassword: true }, isRemembered());
+      const target = homePath({ role: stored?.role ?? "OFFICER", mustChangePassword: true });
+      if (!window.location.pathname.startsWith(target.split("?")[0])) window.location.href = target;
     }
     throw new Error(message);
   }
@@ -324,19 +340,45 @@ export async function updateCurrentUser(
   return data.user;
 }
 
+/** Was the current session saved with "Remember Me"? */
+export function isRemembered(): boolean {
+  if (typeof window === "undefined") return true;
+  return window.localStorage.getItem(TOKEN_KEY) !== null;
+}
+
+/**
+ * Change the signed-in user's password. The server ends every other session
+ * and returns a new token for this one, which is stored here.
+ */
 export async function changePassword(
   currentPassword: string,
   newPassword: string
-): Promise<void> {
-  await apiFetch("/api/auth/change-password", {
+): Promise<ApiUser> {
+  const data = await apiFetch<{ token: string; user: ApiUser }>("/api/auth/change-password", {
     method: "POST",
     body: JSON.stringify({ currentPassword, newPassword }),
   });
+  const remember = isRemembered();
+  setToken(data.token, remember);
+  setUser({ ...(getStoredUser() ?? data.user), ...data.user }, remember);
+  return data.user;
+}
+
+/** Password rules (the server checks the same): 8+ characters, letters and numbers. */
+export const PASSWORD_RULES = [
+  { label: "At least 8 characters", test: (v: string) => v.length >= 8 },
+  { label: "Contains a letter", test: (v: string) => /[A-Za-z]/.test(v) },
+  { label: "Contains a number", test: (v: string) => /\d/.test(v) },
+];
+
+export function passwordProblem(value: string): string | null {
+  const failed = PASSWORD_RULES.find((r) => !r.test(value));
+  return failed ? `Password: ${failed.label.toLowerCase()}.` : null;
 }
 
 export async function forgotPassword(
   email: string
-): Promise<{ resetToken: string; resetLink: string }> {
+): Promise<{ message: string }> {
   return apiFetch("/api/auth/forgot-password", {
     method: "POST",
     body: JSON.stringify({ email }),

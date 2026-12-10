@@ -89,8 +89,8 @@ describe("tasks assigned to a group", () => {
   });
 });
 
-describe("view access: every BO sees everything", () => {
-  test("a BO who is not assigned sees the task, its officers and other BOs' updates", async () => {
+describe("view access: a BO sees only tasks assigned to them, and only their own entries", () => {
+  test("a BO who is not assigned cannot list or open the task", async () => {
     const created = await t.api(
       "POST",
       `${task()}/officer-updates`,
@@ -101,17 +101,41 @@ describe("view access: every BO sees everything", () => {
     updateId = created.json.update.id;
 
     const list = await t.api("GET", "/api/tasks?limit=100", undefined, thirdToken);
+    assert.equal(list.status, 200);
+    assert.ok(!list.json.tasks.some((x: { id: string }) => x.id === taskId));
+    const searched = await t.api("GET", `/api/tasks?search=Shared&officerId=${t.officerId}`, undefined, thirdToken);
+    assert.equal(searched.json.tasks.length, 0, "filters cannot widen the list");
+    assert.equal((await t.api("GET", task(), undefined, thirdToken)).status, 404, "answered like a missing task");
+  });
+
+  test("an assigned BO sees the task but not another officer's action plan, remarks or attachments", async () => {
+    const list = await t.api("GET", "/api/tasks?limit=100", undefined, t.otherOfficerToken);
     assert.ok(list.json.tasks.some((x: { id: string }) => x.id === taskId));
-    const one = await t.api("GET", task(), undefined, thirdToken);
+    const one = await t.api("GET", task(), undefined, t.otherOfficerToken);
     assert.equal(one.status, 200);
     assert.equal(one.json.task.officer.designation, "Sr.DEN/CO");
-    assert.equal(one.json.task.additionalAssignees[0].designation, "Sr.DEE/G");
-    assert.equal(one.json.task.reviewCode, "W");
-    const update = one.json.task.officerUpdates[0];
+    assert.equal(one.json.task.officer.email, "", "no other officer's e-mail");
+    assert.deepEqual(one.json.task.officerUpdates, [], "the co-ordinator's entry is not shown");
+    assert.ok(!JSON.stringify(one.json).includes(SHEET));
+
+    const own = await t.api("GET", task(), undefined, t.officerToken);
+    const update = own.json.task.officerUpdates[0];
     assert.equal(update.actionPlan, "Plan");
     assert.equal(update.actionPlanDate, addDays(today, 7));
-    assert.equal(update.remark, "Remark");
     assert.equal(update.attachments[0].url, SHEET);
+  });
+
+  test("the DRM still sees every task and every BO's entries", async () => {
+    const one = await t.api("GET", task());
+    assert.equal(one.json.task.officerUpdates.length, 1);
+    assert.equal(one.json.task.officer.email.endsWith("@test.local"), true);
+  });
+
+  test("BOs cannot export tasks or read the DRM dashboard", async () => {
+    for (const url of ["/api/tasks/export?format=csv", "/api/dashboard/stats", "/api/dashboard/notifications", "/api/dashboard/task-status", "/api/dashboard/weekly"]) {
+      assert.equal((await t.api("GET", url, undefined, t.officerToken)).status, 403, url);
+    }
+    assert.equal((await t.api("GET", "/api/tasks/export?format=csv")).status, 200);
   });
 
   test("every BO can list all designations, and nothing else about officers", async () => {
@@ -128,7 +152,7 @@ describe("view access: every BO sees everything", () => {
     const res = await t.api("POST", `${task()}/officer-updates`, { remark: "Second" }, t.otherOfficerToken);
     assert.equal(res.status, 201);
     assert.ok(!JSON.stringify(res.json).includes('"password"'));
-    assert.ok(!JSON.stringify((await t.api("GET", task(), undefined, thirdToken)).json).includes('"password"'));
+    assert.ok(!JSON.stringify((await t.api("GET", task(), undefined, t.officerToken)).json).includes('"password"'));
   });
 });
 
@@ -152,7 +176,11 @@ describe("edit access: only assigned BOs, only their own updates", () => {
     assert.equal(update.actionPlan, "Plan", "fields not sent are kept");
     assert.equal(update.actionPlanDate, addDays(today, 10));
     assert.ok(!JSON.stringify(res.json).includes('"password"'));
-    assert.equal((await t.api("PATCH", `${task()}/status`, { status: "Running" }, t.otherOfficerToken)).status, 200);
+    assert.equal(
+      (await t.api("PATCH", `${task()}/status`, { status: "Running" }, t.otherOfficerToken)).status,
+      403,
+      "the task status is set by the DRM office"
+    );
   });
 
   test("a BO cannot edit, delete or change attachments on another BO's entry", async () => {

@@ -138,3 +138,300 @@
 .logins-form .logins-link {
   margin-left: 0;
 }
+
+/* ---------- Officer account management ---------- */
+
+.logins-page .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.acct-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+/* The global `button` rule makes buttons full-width and 55px tall; reset it. */
+.logins-page button.acct-filter,
+.logins-page button.acct-btn {
+  width: auto;
+  height: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.logins-page button.acct-filter {
+  padding: 6px 12px;
+  border: 1px solid rgba(100, 116, 139, 0.35);
+  border-radius: 999px;
+  background: #fff;
+  color: #334155;
+}
+
+.logins-page button.acct-filter:hover {
+  background: #f1f5f9;
+}
+
+.logins-page button.acct-filter.is-active {
+  background: #17457b;
+  border-color: #17457b;
+  color: #fff;
+}
+
+.logins-page button.acct-filter.is-alert:not(.is-active) {
+  border-color: #f4b4ae;
+  background: #fdecec;
+  color: #b42318;
+}
+
+.acct-filter-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.acct-add {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.logins-toolbar .acct-add input {
+  flex: 0 1 220px;
+}
+
+.logins-page button.acct-btn {
+  padding: 7px 12px;
+  border: 1px solid rgba(100, 116, 139, 0.4);
+  border-radius: 8px;
+  background: #fff;
+  color: #17457b;
+  white-space: nowrap;
+}
+
+.logins-page button.acct-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+  border-color: #17457b;
+}
+
+.logins-page button.acct-btn.is-small {
+  padding: 5px 10px;
+  font-size: 12.5px;
+}
+
+.logins-page button.acct-btn.is-primary {
+  background: #17457b;
+  border-color: #17457b;
+  color: #fff;
+}
+
+.logins-page button.acct-btn.is-primary:hover:not(:disabled) {
+  background: #0d3663;
+}
+
+.logins-page button.acct-btn.is-danger {
+  color: #b42318;
+}
+
+.logins-page button.acct-btn.is-danger:hover:not(:disabled) {
+  border-color: #b42318;
+  background: #fdecec;
+}
+
+.logins-page button.acct-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.acct-table td {
+  vertical-align: middle;
+}
+
+.acct-table tr.is-editing td {
+  background: #f5f8fc;
+}
+
+.acct-email {
+  word-break: break-all;
+}
+
+.acct-actions {
+  min-width: 250px;
+}
+
+.acct-actions-inner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.acct-chip {
+  display: inline-block;
+  margin: 2px 4px 2px 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: #f1f5f9;
+  color: #475569;
+}
+
+.acct-chip.is-active {
+  background: #e7f6ec;
+  color: #17643a;
+}
+
+.acct-chip.is-awaiting_first_login {
+  background: #e8f0fd;
+  color: #1d4ed8;
+}
+
+.acct-chip.is-not_set_up {
+  background: #fff4e5;
+  color: #8a4b00;
+}
+
+.acct-chip.is-deactivated {
+  background: #e2e8f0;
+  color: #475569;
+  text-decoration: line-through;
+}
+
+.acct-chip.is-reset {
+  background: #fdecec;
+  color: #b42318;
+}
+
+.acct-form-row td {
+  background: #f5f8fc;
+  padding: 0 10px 14px;
+}
+
+.acct-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid #cddbee;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.acct-form-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.acct-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.acct-form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.acct-form-grid input,
+.acct-form-grid select {
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid rgba(100, 116, 139, 0.45);
+  border-radius: 8px;
+  background: #fff;
+  font-size: 14px;
+}
+
+.acct-form-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.acct-issued {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid #a9dcb9;
+}
+
+.acct-temp {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.acct-temp code {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #fff;
+  border: 1px dashed #17643a;
+  font-size: 16px;
+  letter-spacing: 0.04em;
+}
+
+@media (max-width: 900px) {
+  .acct-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .acct-add {
+    margin-left: 0;
+  }
+
+  .acct-actions-inner {
+    justify-content: flex-start;
+  }
+}
+
+html[data-theme="dark"] .logins-page button.acct-filter,
+html[data-theme="dark"] .logins-page button.acct-btn,
+html[data-theme="dark"] .acct-form,
+html[data-theme="dark"] .acct-form-grid input,
+html[data-theme="dark"] .acct-form-grid select {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+}
+
+html[data-theme="dark"] .acct-table tr.is-editing td,
+html[data-theme="dark"] .acct-form-row td {
+  background: #0f172a;
+}
+
+/* "Dismiss" and similar text links: not the global full-width button. */
+.logins-page button.logins-link {
+  width: auto;
+  height: auto;
+  align-self: flex-start;
+  padding: 0;
+  margin-left: 0;
+  border: 0;
+  background: none;
+  color: #2563eb;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.logins-page button.logins-link:hover {
+  background: none;
+  color: #1d4ed8;
+}

@@ -22,6 +22,17 @@ model User {
   department                String?
   isActive                  Boolean                  @default(true)
   mobileNumber              String?                  @unique
+  // Officer portal accounts: a password set or reset by the DRM office is
+  // temporary and must be changed at the next login.
+  mustChangePassword        Boolean                  @default(false)
+  passwordChangedAt         DateTime?
+  // Sessions (JWTs) carry this number; raising it on a password change or
+  // reset signs out every older session.
+  sessionVersion            Int                      @default(0)
+  lastLoginAt               DateTime?
+  // Set when the officer asks for a reset on the sign-in page; the DRM
+  // office issues a temporary password and this is cleared.
+  resetRequestedAt          DateTime?
   notifications             Notification[]
   tasks                     Task[]
   additionalTaskAssignments TaskAdditionalAssignee[]

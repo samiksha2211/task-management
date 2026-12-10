@@ -557,10 +557,16 @@ export default function TaskView({ id }: { id?: string }) {
                 )}
 
                 <div>
-                  <strong>Date:</strong>{" "}
+                  <strong>Submitted:</strong>{" "}
                   {new Date(
                     update.createdAt
                   ).toLocaleString("en-GB")}
+                  {update.updatedAt && update.updatedAt !== update.createdAt && (
+                    <>
+                      {" "}
+                      · <strong>Last updated:</strong> {new Date(update.updatedAt).toLocaleString("en-GB")}
+                    </>
+                  )}
                 </div>
 
                 <div>

@@ -85,26 +85,59 @@ Open http://localhost:3000 and sign in.
 | GET    | `/api/dashboard/stats`            | Total / pending / overdue / completed + recent + due today |
 | GET    | `/api/dashboard/task-status`      | Pie chart counts                           |
 | GET    | `/api/dashboard/weekly`           | Weekly created-task counts                 |
+| GET    | `/api/portal/tasks`               | Officer: my assigned tasks with indicators (officers only) |
+| GET    | `/api/portal/tasks/:id`           | Officer: one of my tasks and my response   |
+| PUT    | `/api/portal/tasks/:id/response`  | Officer: submit or update my response      |
+| POST   | `/api/auth/change-password`       | Change own password (returns a new token)  |
+| GET/PUT | `/api/users/logins`              | Officer accounts: list / create or edit (admin) |
+| POST   | `/api/users/logins/:id/reset-password` | New temporary password (admin)        |
+| PATCH  | `/api/users/logins/:id/status`    | `{ isActive }` activate / deactivate (admin) |
+
+Task list, export, status changes and the dashboard endpoints are DRM Cell only, or limited to the officer's
+own tasks (see the access rules above).
 
 Statuses: **Pending**, **Running**, **Completed**, and **Overdue**. Overdue is derived, not stored:
 a task is *Overdue* when its status is `Pending` and `dueDate` is before today. A **Running**
 task (work in progress) is never shown as Overdue, whatever its execution date.
 
-## Access for Branch Officers
+## Other Officers' Portal (Branch Officers)
 
-| Access | Who | What |
-| ------ | --- | ---- |
-| View | Every BO | All departments, designations, tasks, and other BOs' updates (no department isolation) |
-| Edit | BOs assigned to the task | Submit updates (Action Plan, Action Plan Date, BO Remark, attachments), edit their own, change the task's status |
-| Administrative | DRM only | Task details, DRM remarks, review frequency, Allocated Monday, deleting tasks or BO entries |
+Officers (role `OFFICER`, one account per designation) sign in with their official e-mail and work only in
+the portal at `/portal`; every DRM Cell page sends them there.
 
-BO logins are created by the DRM on the **Logins** page (`/logins`), one per designation, grouped by
-department; public registration is closed. A login is set on the account that already holds the
-designation's tasks. Duplicate accounts for the same designation are merged into it at that point.
-BOs change their password under Settings.
+| Page | What the officer sees |
+| ---- | --------------------- |
+| `/portal` | **My Assigned Tasks**: only tasks assigned to them, with Pending / Submitted / Overdue indicators for the action plan and the response |
+| `/portal/task?id=…` | The task (read-only), DRM remarks and attachments, and their own **Task Response** form: Action Plan, Action Plan Date, Officer's Remarks, attachments. Submitting again updates the same response |
+| `/portal/profile` | Their details and **Change password**. After a temporary password, this is the only page until they choose their own |
 
-The server enforces these rules. A task's department comes from its concerned officers'
-designations (`lib/departments.ts`); BOs get a **Departments** page and a department filter on Tasks.
+### Access rules (enforced by the API, not just hidden in the browser)
+
+| Who | Can |
+| --- | --- |
+| Officer | See tasks assigned to them as Co-ordinator Officer, as an Other Officer, or through a group designation they belong to ("All BOs", "All Sr.DENs", "All Sr.DSTEs"). Submit and update **their own** response while the task is open. Nothing else |
+| Officer | **Cannot** list or open other officers' tasks (answered as 404), see other officers' action plans, remarks or attachments, export tasks, read the DRM dashboard, change a task's details or status, or touch DRM remarks or other officers' entries |
+| DRM Cell (ADMIN) | Everything: all tasks, every officer's responses, task details, status, DRM remarks, accounts |
+
+Once the DRM Cell marks a task **Completed**, officers can no longer change their response on it (it stays visible);
+setting it back to Pending reopens it. The rules are in `server/src/services/taskAccess.ts`.
+
+### Officer accounts (DRM Cell → **Officer Accounts**, `/logins`)
+
+- One login per designation, grouped by department. A login is set on the account that already holds the
+  designation's tasks, so nothing has to be re-assigned; duplicate accounts are merged into it.
+- **Set up login**: officer name, official e-mail (the username, unique) and department. A random temporary
+  password is generated and shown **once**; the officer must change it at first sign-in.
+- **Reset password** issues a new temporary password and signs the officer out everywhere.
+- **Deactivate / Activate**: a deactivated officer cannot sign in and is signed out at once; their tasks and
+  responses are kept.
+- Status per account: Not set up, Awaiting first login, Active, Deactivated, plus **Reset requested** when the
+  officer used "Forgot password" on the sign-in page. There is no e-mail service, so that page only notifies the
+  DRM Cell (it never reveals whether an account exists or hands out a reset link).
+- Passwords are bcrypt-hashed; new passwords need 8+ characters with letters and numbers. Changing or resetting a
+  password ends every older session.
+
+Public registration is closed.
 
 ## Useful scripts
 
@@ -205,4 +238,13 @@ page PDF and its status filters are unchanged.
 
 The production database was created without Prisma migration history, so the scheduling
 migrations in `server/prisma/migrations` were applied with `prisma db execute`. Do not run
-`prisma migrate dev` against it; it would offer to reset the database.
+`prisma migrate dev` against it; it would offer to reset the database. Apply the officer portal
+migration the same way:
+
+```bash
+cd server
+npx prisma db execute --file prisma/migrations/20261210120000_officer_portal_accounts/migration.sql --schema prisma/schema.prisma
+npx prisma generate
+```
+
+It only adds four columns to `User` (existing accounts keep working with their current passwords).

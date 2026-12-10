@@ -125,7 +125,7 @@ export default function Sidebar() {
                 className={pathname === "/logins" ? "active" : ""}
               >
                 <FaKey />
-                <span>Logins</span>
+                <span>Officer Accounts</span>
               </Link>
             )}
 

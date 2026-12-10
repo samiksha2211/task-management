@@ -314,3 +314,23 @@ export function serializeTask(
     ),
   };
 }
+
+/**
+ * A task as one viewer may see it. The DRM office sees everything. A Branch
+ * Officer sees only their own BO entries (never other officers' action plans,
+ * remarks or attachments) and no other officer's e-mail address.
+ */
+export function serializeTaskFor(
+  task: TaskWithAssignees,
+  viewer: { id: string; role: string }
+): SerializedTask {
+  const out = serializeTask(task);
+  if (viewer.role === "ADMIN") return out;
+  const hideEmail = <T extends { id: string; email: string }>(o: T): T => (o.id === viewer.id ? o : { ...o, email: "" });
+  return {
+    ...out,
+    officer: hideEmail(out.officer),
+    additionalAssignees: out.additionalAssignees.map(hideEmail),
+    officerUpdates: out.officerUpdates.filter((u) => u.officer.id === viewer.id),
+  };
+}

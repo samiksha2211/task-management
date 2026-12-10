@@ -52,7 +52,18 @@ describe("BO logins", () => {
     assert.equal(session.status, 200);
     assert.equal(session.json.user.id, id, "same account, not a new one");
     assert.equal(session.json.user.role, "OFFICER");
-    const update = await t.api("POST", `/api/tasks/${taskId}/officer-updates`, { remark: "On it" }, session.json.token);
+    assert.equal(session.json.user.mustChangePassword, true, "a password set by the DRM is temporary");
+    const blocked = await t.api("POST", `/api/tasks/${taskId}/officer-updates`, { remark: "On it" }, session.json.token);
+    assert.equal(blocked.status, 403, "nothing works before the temporary password is changed");
+    assert.equal(blocked.json.code, "PASSWORD_CHANGE_REQUIRED");
+    const changed = await t.api(
+      "POST",
+      "/api/auth/change-password",
+      { currentPassword: "start-pass-1", newPassword: "MyOwnPass9" },
+      session.json.token
+    );
+    assert.equal(changed.status, 200, JSON.stringify(changed.json));
+    const update = await t.api("POST", `/api/tasks/${taskId}/officer-updates`, { remark: "On it" }, changed.json.token);
     assert.equal(update.status, 201, "the BO can respond on their own task");
   });
 

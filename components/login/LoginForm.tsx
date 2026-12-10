@@ -10,6 +10,8 @@ import {
   enableOfflineAccess,
   getOfflineUser,
   getToken,
+  homePath,
+  isRemembered,
   setToken,
   setUser,
   type ApiUser,
@@ -126,9 +128,8 @@ export default function LoginForm() {
         if (user) {
           startOfflineSync();
 
-          router.replace(
-            user.role === "ADMIN" ? "/dashboard" : "/tasks"
-          );
+          setUser(user, isRemembered());
+          router.replace(homePath(user));
         } else if (user === null) {
           clearAuth();
         }
@@ -188,11 +189,7 @@ export default function LoginForm() {
 
       startOfflineSync();
 
-      router.push(
-        data.user.role === "ADMIN"
-          ? "/dashboard"
-          : "/tasks"
-      );
+      router.push(homePath(data.user));
     } catch (err) {
       submittingRef.current = false;
       setLoading(false);
@@ -217,11 +214,7 @@ export default function LoginForm() {
 
     setUser(user, true);
 
-    router.push(
-      user.role === "ADMIN"
-        ? "/dashboard"
-        : "/tasks"
-    );
+    router.push(homePath(user));
   };
 
   return (
